@@ -1,0 +1,31 @@
+[fanzhangio 2026-11-17] https://github.com/kubevirt/enhancements/issues/525#issuecomment-6959667942
+I support separating virtualization-stack-specific implementation from KubeVirt’s common VM behavior. 
+I think we should define whether the shared layer includes lifecycle orchestration and policy or only API definitions. The existing v1 API contains libvirt/QEMU-specific semantics, so schema compatibility alone will not guarantee substitutable implementations. The VEP should specify responsibility ownership, runtime binding and capability validation, unsupported-feature behavior, upgrade/skew guarantees, and behavioral conformance, and explain its relationship to [VEP-311](https://github.com/kubevirt/enhancements/pull/311)  and its child VEPs.
+
+[vladikr 2026-11-19] https://github.com/kubevirt/enhancements/issues/525#issuecomment-7006423210
+We've already done extensive discovery work in this area, starting with[ VEP 97](https://github.com/kubevirt/enhancements/issues/97) (Hypervisor Abstraction Layer) and 
+continuing through [VEP 82](https://github.com/kubevirt/enhancements/issues/82) (plugin-based generalization of the virtualization stack) and related capability registry work. 
+That effort has been going on for more than a year.
+
+I'd like to position this issue as exploration specifically around making our own VirtualMachine API more VMM-agnostic where it still has residual coupling. 
+Overall, I think the current VM API is already in reasonably good shape. 
+It already captures the shared VM behavior we need, and with the plugin/capability model from VEP 82 we can already achieve a lot with it as a common API layer. 
+Different runtimes can ship their own defaults, validation, and implementations against it.
+
+@fabiand I’d prefer to keep this discussion focused on KubeVirt’s own API and the work we already have done in VEP 82, rather than external API efforts.
+
+[harshitgupta1337 2026-11-19] https://github.com/kubevirt/enhancements/issues/525#issuecomment-7010192680
+My two cents here. I agree with @vladikr that KubeVirt's V1 API is general enough to allow users to create VMs on custom virtualization stacks. 
+So far, with alternate VMMs like Cloud Hypervisor and OpenVMM and the MSHV hypervisor we haven't seen the existing API fall short, except the need for `vmbus` transport as the alternative to `virtio`, which is a pretty minor and backwards compatible change. Even if we need more/different fields, it should be done in KubeVirt API rather than external projects.
+
+However, it is also true that the current API is tailored to Libvirt/QEMU being the 1st class virtualization runtime for VMs. Features like `isolateEmulatorThread` make sense for QEMU only. If the goal is to remove this API-runtime coupling, we need to determine what the long term status of Libvirt/QEMU in KubeVirt is. If we were to make Libvirt/QEMU runtime also a pluggable option (move it out of tree), it would make sense to decouple API from Runtime.
+
+[harshitgupta1337 2026-11-19] https://github.com/kubevirt/enhancements/issues/525#issuecomment-7012489150
+@rthallisey It would be good to clarify what the meaning of `runtime layer` is. IMO there could be two meanings:
+
+1. `Runtime = Virtualization-Stack`: In this view, we want users to decouple KubeVirt's API from the Libvirt/QEMU based virtualization stack and allow users to invoke the full feature set of alternate virt-stack components, like Cloud-Hypervisor on MSHV. Since the current KubeVirt API is tied to its Libvirt/QEMU "runtime", it's not possible to invoke new features that might be offered by an alternate virt-stack.
+However, in this view, we retain the fact that VM runs in a K8s pod. K8s primitives are used to provision storage, networking, etc. That way much of functionality in KubeVirt, e.g., `virt-controller`, `virt-handler`, etc. will stay relevant.
+
+2. `Runtime could be external to K8s`: In this view, KubeVirt would become the management layer even for VMs running on off-cluster external platforms like EC2 and vSphere. This is exactly the scenario covered in https://github.com/vm-api/vm-api/issues/13#issuecomment-6975520509 . In this case, KubeVirt would be more of a management layer only and actual resources like storage and network handling would be done by the external platform itself and not via K8s.
+
+
