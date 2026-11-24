@@ -1,6 +1,6 @@
 # KubeVirt with Xen / XCP-ng / Xen Orchestra: feasibility and plan
 
-- **Date:** 2026-11-09, updated 2026-11-16 (pluggable virt-stack VEPs 82, 487 and 515; source links and §6 further reading) 2026-11-18 (Xen L1VH-like option D, §2.3) 2026-11-24 (nested-virtualization diagrams; VEP status refresh: one stack per cluster, admission, VEP 519, v1.10.0)
+- **Date:** 2026-11-09, updated 2026-11-16 (pluggable virt-stack VEPs 82, 487 and 515; source links and §6 further reading) 2026-11-18 (Xen L1VH-like option D, §2.3) 2026-11-24 (nested-virtualization diagrams; VEP status refresh: one stack per cluster, admission, VEP 519, v1.10.0; full source review: code line references, Linux commit dates, MSHV/L1VH wording, Direct Virtualization status, `dm_restrict` vs non-root launcher)
 - **Author:** Nathanaël Hannebert (Vates), with Claude Code
 - **Status:** draft, analysis only. Nothing has been built or run.
 
@@ -87,6 +87,9 @@ Running KubeVirt **inside a VM** (a cloud instance, an XCP-ng VM) means the Kube
   through a scoped interface, to create a VM that L0 runs as a **first-level sibling** of the
   L1. The "L2" is really an L1: no nested exits. The L1 only provides the device model and
   backends (QEMU, virtio, PV backends), so to the L1 software it still *looks* like its own VM.
+  Linux's MSHV code describes it this way: an "L1 Virtual Host (L1VH) — which can create child
+  partitions from its own resources. These child partitions are effectively siblings, scheduled
+  by the hypervisor's core scheduler" (commit [`4bef6b28bab8`](https://github.com/torvalds/linux/commit/4bef6b28bab8), Linux 7.0).
 
 | | True nested | Fake nested (L1VH / sibling) |
 |---|---|---|
@@ -194,10 +197,10 @@ flowchart BT
 %%{init: {"flowchart": {"wrappingWidth": 330}}}%%
 flowchart BT
   HW["Azure bare metal"]:::hw
-  HV["L0: Microsoft Hypervisor, MSHV<br/>enforces the L1VH parent/child relation"]:::l0
-  ROOT["Azure host OS<br/>root partition"]:::l0
-  L1VH["L1VH: Azure VM<br/>Linux 6.18+, mshv_root, /dev/mshv<br/>kubelet + KubeVirt, hypervisor: hyperv-direct"]:::l1
-  SIB["'L2' partition = sibling of the L1VH<br/>KubeVirt VMI<br/>resources assigned from the L1VH<br/>devices served by QEMU in the L1VH pod"]:::l2
+  HV["L0: Microsoft Hypervisor, MSHV<br/>runs L1VH children as first-level siblings"]:::l0
+  ROOT["Azure Host OS<br/>root partition"]:::l0
+  L1VH["L1VH: Azure VM, mshv_root, /dev/mshv<br/>Linux 6.18+: L1VH support<br/>Linux 7.0+: integrated scheduler<br/>kubelet + KubeVirt, hypervisor: hyperv-direct"]:::l1
+  SIB["'L2' partition = sibling of the L1VH<br/>KubeVirt VMI<br/>created from the L1VH's own resources<br/>devices served by QEMU in the L1VH pod"]:::l2
   POD["virt-launcher pod inside the L1VH<br/>virtqemud + QEMU -accel mshv<br/>device model + vCPU run loop"]:::l1
   HW --> HV
   HV --> ROOT
@@ -282,13 +285,13 @@ flowchart BT
 | S11 | QEMU: https://gitlab.com/qemu-project/qemu, GitHub mirror https://github.com/qemu/qemu (links pinned to `723622b`; local sparse clone: `~/src/qemu`). Files used: `accel/xen/xen-all.c`, `accel/mshv/`, `docs/system/i386/xen.rst`, `docs/system/i386/xenpvh.rst` | `723622b`, 2026-11-09, 11.1.50 |
 | S12 | Linux master, single files fetched from https://github.com/torvalds/linux (links pinned to `aebb727`): `drivers/xen/privcmd.c`, `drivers/net/xen-netback/interface.c`, `drivers/block/xen-blkback/xenbus.c` | 2026-11-09 |
 | S13 | VEP 82 "Pluggable Virt-Stack Components" (umbrella), PR https://github.com/kubevirt/enhancements/pull/311 (head `82ba9f4`; first read at `2519be5`), with `vep.md` and `virt-stack-coupling-examples.md`. Tracking issue https://github.com/kubevirt/enhancements/issues/82. Closed first draft: PR https://github.com/kubevirt/enhancements/pull/83 | open, `lifecycle/rotten` (bot only), last commit 2026-11-24 |
-| S14 | VEP 515 "Virt-Runtime Plugin for Virt-Handler", PR https://github.com/kubevirt/enhancements/pull/516 (head `fb98e8d`; first read at `9f06c6b`) | open, opened 2026-11-09, simplified to one stack per cluster 2026-11-17, ad-hoc meeting 2026-11-19 |
+| S14 | VEP 515 "Virt-Runtime Plugin for Virt-Handler", PR https://github.com/kubevirt/enhancements/pull/516 (head `fb98e8d`; first read at `9f06c6b`) | open, opened 2026-11-09, simplified to one stack per cluster 2026-11-17, ad-hoc meeting proposed for 2026-11-19 |
 | S15 | VEP 487 "Pluggable virt-launcher Pod rendering in virt-controller", PR https://github.com/kubevirt/enhancements/pull/488 (head `2a95d81`) | open, opened 2026-10-05, revised 2026-11-23 |
 | S16 | VEP 190 "Structured KubeVirt Plugins" (PR #191, merged 2026-04-27; code in kubevirt 1.10: [`pkg/hooks/plugins/v1alpha1/api.proto`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/hooks/plugins/v1alpha1/api.proto)) and `spec.launcherImage`, PR https://github.com/kubevirt/enhancements/pull/436 | plugins shipped in v1.10.0 (2026-11-18); #436 closed as rotten 2026-11-16 |
-| S17 | VEP 359 "Public Pod Rendering API", PR https://github.com/kubevirt/enhancements/pull/360 (merged 2026-08-31); code [`pkg/render/render.go:142`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/render/render.go#L142) (`ManifestRenderer`) | merged 2026-10 |
+| S17 | VEP 359 "Public Pod Rendering API", PR https://github.com/kubevirt/enhancements/pull/360 (merged 2026-08-31); code [`pkg/render/render.go:142`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/render/render.go#L142) (`ManifestRenderer`) | code added 2026-10-08 (`b0585b1cb5`, kubevirt PR #19234), shipped in v1.10.0 |
 | S18 | VEP 491 "Authenticate virt-launcher command sockets", PR https://github.com/kubevirt/enhancements/pull/493, and VEP 492 "VMI-based launcher discovery", PR https://github.com/kubevirt/enhancements/pull/494 | open, alpha target v1.11 |
 | S19 | Prior Xen attempt: kubevirt issue https://github.com/kubevirt/kubevirt/issues/6577 "Kubevirt with type-1 hypervisor (Xen)" (Arm, libvirt-libxl) and https://groups.google.com/g/kubevirt-dev/c/C6cUgzTOsVg | 2021-10-12, auto-closed 2022-03 |
-| S20 | Other VMMs: Cloud Hypervisor PoC in KubeVirt, https://github.com/kubevirt/kubevirt/pull/8056 (closed 2022). Non-KubeVirt stacks: https://github.com/kubeswift-io/kubeswift (active), https://github.com/smartxworks/virtink (dormant) | 2026-11-16 |
+| S20 | Other VMMs: Cloud Hypervisor PoC in KubeVirt, https://github.com/kubevirt/kubevirt/pull/8056 (closed 2023-02-07). Non-KubeVirt stacks: https://github.com/kubeswift-io/kubeswift (active), https://github.com/smartxworks/virtink (dormant) | 2026-11-16 |
 | S21 | XCP-ng toolstack: xapi, xenopsd and squeezed, https://github.com/xapi-project/xen-api (local: `~/src/xen-api`), docs https://xapi-project.github.io/ | `660bdb6`, 2026-05-11 |
 | S22 | XCP-ng storage manager (SMAPIv1 SR drivers): https://github.com/xapi-project/sm (local: `~/src/sm`). SMAPIv3 IDL: `ocaml/xapi-storage` in S21 | `b4d2d7e`, 2026-08-19 |
 | S23 | Xen "L1VH" research (§2.3): Xen code at `a5c26d0` (XSM dummy policy, FLASK macros, dom0less capabilities, `set_target`), Linux privcmd commits `453b8fb68f36`/`1613462be621` + [XSA-482](https://xenbits.xen.org/xsa/advisory-482.html), mshv L1VH commits `f26c9306dff8`/`4bef6b28bab8`; web sources listed in §2.3 and `notes/notes_xen_l1vh.md` | 2026-11-18 |
@@ -331,7 +334,7 @@ What the code does (S3):
   The VEP's example (`hypervisor:` with `hypervisorDevice` and `virtType`) differs from the code:
   the field is `hypervisors` with only `name`, and the device and virt type are hard-coded per
   backend.
-- Only `hypervisors[0]` is used ([`pkg/virt-config/virt-config.go:546`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/virt-config/virt-config.go#L546)).
+- Only `hypervisors[0]` is used ([`pkg/virt-config/virt-config.go:552`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/virt-config/virt-config.go#L552)).
 - Backends are a `switch hypervisorName` at four seams:
 
   | Seam | File | Controls |
@@ -345,7 +348,8 @@ What the code does (S3):
   ([`cmd/virt-launcher/virt-launcher.go:130`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/cmd/virt-launcher/virt-launcher.go#L130)), and the daemon is `/usr/sbin/virtqemud`
   ([`pkg/virt-launcher/virtwrap/util/libvirt_helper.go:270`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/virt-launcher/virtwrap/util/libvirt_helper.go#L270)).
 - The only non-KVM backend, `hyperv-direct` (MSHV), uses the same QEMU and the same libvirt
-  driver, `/dev/mshv` instead of `/dev/kvm`, and domain type `hyperv`.
+  driver, `/dev/mshv` instead of `/dev/kvm`, and domain type `hyperv`. The API comment defines
+  it as "HyperV with Direct Virtualization support" ([`types.go:3425`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/staging/src/kubevirt.io/api/core/v1/types.go#L3425)).
 - [`pkg/hypervisor/kvm`](https://github.com/kubevirt/kubevirt/tree/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/hypervisor/kvm) and [`pkg/hypervisor/mshv`](https://github.com/kubevirt/kubevirt/tree/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/hypervisor/mshv) are near-copies (209/209 lines in
   `hypervisorbackend.go`).
 - `grep libxl|virtxend` over S3 finds nothing: there is no Xen code today.
@@ -358,45 +362,64 @@ What the code does (S3):
 
 ### 1.1 What `/dev/mshv` (`hyperv-direct`) is
 
-It is **not Windows Server, and no Windows is involved.**
+It is **not Windows Server, and no Windows runs on the KubeVirt node.** (On Azure, the
+physical host underneath still runs Microsoft's Azure Host OS as root partition, invisible to the
+VM.)
 
 - **The hypervisor:** MSHV is the **Microsoft Hypervisor**, the same type-1 hypervisor that sits
   under Hyper-V and Azure ([Hyper-V architecture](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/architecture),
   [TLFS](https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/tlfs/tlfs)). It runs directly on the hardware, below an OS.
-- **The root partition is Linux.** Normally Windows is the root partition, which plays the role
-  of dom0. Here a Linux kernel takes that role. Microsoft's own diagram labels it "L1 Linux Dom0"
-  (S6).
-- **`/dev/mshv`:** the Linux driver `drivers/hv/mshv_root` exposes it. It is "like /dev/kvm: an
-  ioctl/fd interface to manage guests + resources" (S6). It went upstream in **Linux 6.15**
+- **Linux takes the role Windows normally has.**
+  - In the bare-metal and nested modes, Linux is the **root partition** (the dom0 role). S6's
+    nested-mode diagram labels it "L1 Linux Dom0", above "Azure Host OS" and two MSHV layers.
+  - In Direct Virtualization, which is what `hyperv-direct` targets, the Linux VM is **not** the
+    root. It is an "L1VH" partition, "very similar to root partition where the mshv_root driver
+    can be used to create and manage guest partitions"
+    ([`f26c9306dff8`](https://github.com/torvalds/linux/commit/f26c9306dff8), Linux 6.18; the kernel
+    logs "Hyper-V: running as L1VH partition").
+- **`/dev/mshv`:** the Linux driver `drivers/hv/mshv_root` exposes it, "like dev/kvm: ioctl/fd
+  interface to manage guests + resources" (S6). Its "first parts" went upstream in **Linux 6.15**
   (2025, S5, S6): [`drivers/hv/mshv_root_main.c`](https://github.com/torvalds/linux/blob/master/drivers/hv/mshv_root_main.c),
   uAPI [`include/uapi/linux/mshv.h`](https://github.com/torvalds/linux/blob/master/include/uapi/linux/mshv.h).
   Other users: [Cloud Hypervisor on MSHV](https://github.com/cloud-hypervisor/cloud-hypervisor/blob/main/docs/mshv.md)
   and the [rust-vmm/mshv](https://github.com/rust-vmm/mshv) crates.
-- **QEMU:** an `-accel mshv` accelerator, first in **QEMU 10.2** ([ChangeLog/10.2](https://wiki.qemu.org/ChangeLog/10.2); S6, S8).
+- **QEMU:** an `-accel mshv` accelerator, first in **QEMU 10.2**. The
+  [ChangeLog](https://wiki.qemu.org/ChangeLog/10.2) describes it as "a new accelerator, MSHV,
+  which lets you create VMs from a Hyper-V guest without using nested virtualization" (S6, S8).
 - **libvirt:** the QEMU driver maps it to `<domain type='hyperv'>` (S7). It shipped in **libvirt
-  v11.10.0** (2025-12-01), "requires Qemu version 10.2.0 or later", and v12.9.0 added vhost-net for
-  MSHV ([libvirt news](https://libvirt.org/news.html)). This is unrelated to libvirt's older `hyperv` driver, which
+  v11.10.0** (2025-12-01), "requires Qemu version 10.2.0 or later", and v12.9.0 (2026-11-02)
+  enabled vhost-net for MSHV ([libvirt news](https://libvirt.org/news.html)). This is unrelated to libvirt's older `hyperv` driver, which
   drives Windows Hyper-V hosts over WMI ([drvhyperv](https://libvirt.org/drvhyperv.html)).
 - **Production use:** Azure's AKS Pod Sandboxing already uses it, with Kata and Cloud Hypervisor
   on Azure Linux (S6).
 
-Deployment modes, per S6 (Jan 2026):
+Deployment modes: S6 (Jan 2026) lists "Baremetal\*, Nested HV\*, or Direct Virtualization",
+with "\* Not yet in mainline kernel":
 
 | Mode | What runs where | Mainline Linux? |
 |---|---|---|
 | Bare metal | MSHV on the hardware, Linux root partition | **no** (out of tree; boot goes through Microsoft's `lxhvloader`, S9) |
 | Nested HV | MSHV inside a VM | **no** |
-| **Direct Virtualization (L1VH)** | an Azure VM ("L1 Virtual Host") creates **sibling** L2 VMs through the Azure hypervisor, with no nested hypervisor. It avoids the CPU and I/O cost of nested virtualization and supports GPU/NVMe assignment to L2 | **yes**. Announced at Ignite in Nov 2025 ([BRK430](https://www.microsoft.com/en-us/research/video/inside-azure-innovations-with-mark-russinovich-microsoft-ignite-2025/)), "public preview on Azure soon". Defined in the [integrated-scheduler patch](http://www.mail-archive.com/linux-hyperv@vger.kernel.org/msg06808.html) and mentioned in [ACI Sandboxes](https://techcommunity.microsoft.com/blog/azurecompute/aci-sandboxes-a-glimpse-into-the-future-of-agentic-compute/4526576) (June 2026) |
+| **Direct Virtualization (L1VH)** | an Azure VM ("L1 Virtual Host") creates **sibling** L2 VMs through the Azure hypervisor, with no nested hypervisor. It avoids the CPU and I/O cost of nested virtualization and supports GPU/NVMe assignment to L2 | **yes**: L1VH detection in Linux 6.18 ([`f26c9306dff8`](https://github.com/torvalds/linux/commit/f26c9306dff8)), integrated scheduler in 7.0 ([`4bef6b28bab8`](https://github.com/torvalds/linux/commit/4bef6b28bab8), [patch thread](http://www.mail-archive.com/linux-hyperv@vger.kernel.org/msg06808.html)). Announced at Ignite in Nov 2025 ([BRK430](https://www.microsoft.com/en-us/research/video/inside-azure-innovations-with-mark-russinovich-microsoft-ignite-2025/)). Mentioned as an "Emerging Technology Preview" in [ACI Sandboxes](https://techcommunity.microsoft.com/blog/azurecompute/aci-sandboxes-a-glimpse-into-the-future-of-agentic-compute/4526576) (June 2026). **Private preview** as of Ignite 2026, with a sign-up form in [Microsoft's 2026-11-16 post](https://techcommunity.microsoft.com/blog/azurecompute/direct-virtualization-a-new-foundation-for-agentic-ai-in-azure/4573925). No public preview or GA date yet |
 
-So **`hyperv-direct` in practice means KubeVirt worker nodes that are Azure VMs with Direct
-Virtualization**, so that AKS can run KubeVirt VMs without nested virtualization. That's my
-inference from the name and S6, see D10.
+So **`hyperv-direct` means KubeVirt worker nodes that are Azure VMs with Direct
+Virtualization**, so that KubeVirt VMs run there without nested virtualization. This is no longer
+just an inference (D10):
+- KubeVirt's API comment says "HyperV with Direct Virtualization support".
+- QEMU 10.2 describes the accelerator as creating "VMs from a Hyper-V guest without using nested
+  virtualization".
+- Microsoft's 2026-11-16 post lists "Kubernetes pod sandboxing, via KubeVirt or Kata", and "Red
+  Hat OpenShift Virtualization to take advantage of direct virtualization on Azure Red Hat
+  OpenShift".
 
-**Why MSHV fits the HAL and Xen doesn't:** MSHV follows the KVM accelerator model (S6, slide
-"QEMU Accelerators"):
+**Why MSHV fits the HAL and Xen doesn't:** QEMU drives MSHV through the same accelerator model as
+KVM (S6, slide "QEMU Accelerators": "VMM: maps RAM/MMIO into guest space"):
 - QEMU maps guest RAM from its **own process memory**, so the pod memory limit accounts for it.
-- QEMU runs each vCPU in **its own thread** through `vcpu_run`, so cgroups and pinning still
-  apply.
+- QEMU runs each vCPU in **its own thread**, which calls the run-vCPU ioctl.
+  - cgroups and pinning on those threads only govern the guest when the L1VH schedules its
+    children itself. That is the **integrated scheduler** (Linux 7.0, enabled by the Azure root).
+  - Without it, children run on MSHV's core scheduler, and "cgroups, CFS, and cpuset controllers
+    can still be used, [but] their effectiveness is unpredictable" (`4bef6b28bab8`).
 - QEMU does the device emulation.
 
 Only the ioctl backend changes, which is why KubeVirt needed four small `switch` statements.
@@ -418,13 +441,17 @@ iholder101, xpivarc, EdDev.
   `PluggableVirtualizationStack`, and no implementation PR (searched 2026-11-24).
 - **KubeVirt v1.10.0 shipped on 2026-11-18** with the HAL unchanged: `kvm` / `hyperv-direct`,
   `ConfigurableHypervisor` still Alpha. It does ship VEP 190 Structured Plugins (launcher and node
-  hooks) and VEP 359 `pkg/render`.
+  hooks) and VEP 359 `pkg/render`. The release notes don't use the VEP names: they list the
+  "Plugins" feature gate and PR #19234, "Add pkg/render for rendering Pod specs from VM/VMI
+  definitions without a running cluster".
 - VEP 487 targets alpha in **v1.11**.
-- #311's `lifecycle/rotten` label comes from the inactivity bot. The author reopened it again on
-  2026-11-24.
-- An ad-hoc meeting on VEP 515 was held on 2026-11-19
-  ([kubevirt-dev](https://groups.google.com/g/kubevirt-dev/c/fBuHBwn4zkI)). No notes were
-  published.
+- #311's `lifecycle/rotten` label comes from the inactivity bot. The bot closed the PR on
+  2026-11-22 ("no activity … for 66 days"). The author reopened it with `/reopen` on 2026-11-24,
+  then pushed `82ba9f4`.
+- An ad-hoc meeting on VEP 515 was **proposed** for 2026-11-19, 13:30 UTC
+  ([kubevirt-dev](https://groups.google.com/g/kubevirt-dev/c/fBuHBwn4zkI), "Nov 19: Ad-Hoc
+  Meeting for Plugin Virt-Stack in Virt-Handler"). The thread has no replies, notes or
+  recording, so whether it took place and what was decided is unknown.
 
 **What changed between 2026-11-16 and 2026-11-24:**
 - **VEP 515 now supports a single virtualization stack per cluster**
@@ -492,8 +519,9 @@ iholder101, xpivarc, EdDev.
 
 **Gaps that matter for Xen** (none of the threads discuss Xen; it appears once in #311's
 motivation text). These are worth raising in review:
-1. **Multiple devices.** Xen needs `/dev/xen/{privcmd,evtchn,gntdev,gntalloc,xenbus}`, while
-   `GetInfo` returns one device. It's still an open question in #311 (`82ba9f4`): "Should
+1. **Multiple devices.** A Xen device model needs `/dev/xen/{privcmd,hypercall,evtchn,gntdev,gntalloc}`,
+   plus xenstore while it starts. Xen's libraries open these nodes themselves
+   (`tools/libs/{call,foreignmemory,evtchn,gnttab}/linux.c`). `GetInfo` returns one device. It's still an open question in #311 (`82ba9f4`): "Should
    `GetInfo` eventually support multiple hypervisor devices or device-less runtimes?"
 2. **Guest RAM and vCPUs outside the pod.** Both VEPs assume the VMM process holds the VM's
    resources. Xen needs **extended resources** (`xen.org/memory`) published by the runtime and
@@ -508,9 +536,14 @@ motivation text). These are worth raising in review:
    when a pod dies still needs either a node hook (VEP 190 `OnVMStop` / `PostVMStop`) or the
    runtime's own reconcile loop.
 4. **Privilege boundary.** Pod validation forbids "device … escalation". A Xen launcher pod
-   should **not** get unrestricted `/dev/xen/privcmd` (§2.1). The design fits well if the
-   runtime DaemonSet owns privcmd and xenstore and the launcher only gets a restricted fd or
-   nothing (stubdomain). The VEPs should say that's a supported pattern.
+   should **not** keep unrestricted `/dev/xen/privcmd` (§2.1).
+   - The design fits well if the runtime DaemonSet owns privcmd and xenstore and the launcher
+     gets nothing (PVH, stubdomain DM).
+   - It's harder if a QEMU device model runs in the pod. Xen's libraries have no API to accept
+     a pre-restricted fd, so QEMU opens the device nodes itself and restricts them after
+     startup. `dm_restrict` then relies on QEMU switching to another uid and chrooting, so it
+     can't reopen them (§2.1, D12).
+   - The VEPs should say which of these patterns is supported.
 5. **Migration.** The `migrationEndpoints` model (UNIX sockets, core TLS proxy) fits libxl's
    single migration stream (`libxl_domain_suspend` → `libxl_domain_create_restore`). But the
    stream comes from the **node agent**, not the launcher, so the endpoint path must be allowed
@@ -571,8 +604,9 @@ Work, in order:
 4. Converter: add a `xen` configurator, and gate per backend the QEMU-only compute configurators
    (`qemu:commandline`, memfd backing, iothreads, IOMMUFD, SEV/TDX…). The domain XML has to
    target libxl (HVM/PVH, PV drivers).
-5. Device plugin: `PermanentHostDevicePlugins` takes only one device today. Xen needs
-   `/dev/xen/{privcmd,evtchn,gntdev,gntalloc,xenbus}` plus xenstore.
+5. Device plugin: `PermanentHostDevicePlugins` takes one hypervisor device today (plus `tun`
+   and `vhost-net`, [`device_controller.go:111`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/virt-handler/device-manager/device_controller.go#L111)).
+   Xen needs `/dev/xen/{privcmd,hypercall,evtchn,gntdev,gntalloc}` plus xenstore.
 6. **Memory accounting (the main blocker):** guest RAM comes from the Xen heap, not from dom0.
    The pod memory limit and the node's allocatable memory are meaningless. Needed: an extended
    resource (for example `xen.org/memory`) published from `xl info free_memory`, and the
@@ -610,11 +644,13 @@ Checked against Xen `staging` (S10, 4.23-unstable), QEMU master (S11, 11.1.50) a
 |---|---|---|---|---|
 | **A1** libvirt libxl driver ([`drvxen`](https://libvirt.org/drvxen.html), [`virtxend`](https://libvirt.org/manpages/virtxend.html)) | libvirt over libxl | keeps libvirt XML, events and migration. Satisfies the "libvirt is the abstraction" camp (§1.2). libvirt is a **multi-domain host daemon**, so a **node-level** `virtxend` in the runtime DaemonSet is how libvirt is meant to be used | libvirt's libxl driver covers less than its QEMU driver (D4). A libvirt socket means control over **all** domains, so the agent must proxy and authorize per pod | good inside the node agent |
 | **A2** [`xl`](https://xenbits.xen.org/docs/unstable/man/xl.1.html) CLI ([`xl.cfg`](https://xenbits.xen.org/docs/unstable/man/xl.cfg.5.html)) | `xl create /run/vm.cfg`, `xl destroy`… | fastest PoC: generate an `xl.cfg` from the VMI | it parses text, `xl create` forks a monitor daemon, and error and event handling is poor | **PoC only** |
-| **A3** libxl through the Go bindings [`tools/golang/xenlight`](https://github.com/xen-project/xen/tree/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/tools/golang/xenlight) | Go calling libxl via cgo | no libvirt; native Go like KubeVirt; has `DomainCreateNew`, `DomainDestroy`, `DomainShutdown`, `DomainPause`, `DeviceNicAdd`, `DevicePciAdd`, cpupool APIs, `GetFreeMemory`, `GetPhysinfo` | **Experimental** (S10 [`SUPPORT.md:253`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/SUPPORT.md#L253), "only a subset of libxl's API is implemented"). No disk hotplug, save/restore or migration bindings, so we'd have to add them in xen.git | the serious non-libvirt path |
+| **A3** libxl through the Go bindings [`tools/golang/xenlight`](https://github.com/xen-project/xen/tree/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/tools/golang/xenlight) | Go calling libxl via cgo | no libvirt; native Go like KubeVirt; has `DomainCreateNew`, `DomainDestroy`, `DomainShutdown`, `DomainPause`, `DeviceNicAdd`, `DevicePciAdd`, cpupool APIs, `GetFreeMemory`, `GetPhysinfo` | **Experimental** (S10 [`SUPPORT.md:253`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/SUPPORT.md#L253); the package [README](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/tools/golang/xenlight/README.md#L8) says "only a subset of libxl's API is implemented"). No disk hotplug, save/restore or migration bindings, so we'd have to add them in xen.git | the serious non-libvirt path |
 | **A4** raw hypercalls (`privcmd` ioctls, libxenctrl/libxenguest) | our own domain builder | none worth the cost | it reimplements libxl: domain build, xenstore layout, backends, hotplug, PV protocol negotiation. xenopsd does exactly this in OCaml (Option A″) | **reject** |
 
-Vates/XCP-ng has announced work on a **new low-level toolstack in Rust to replace libxl**, plus
-xenstore-rs ([XCP-ng blog, 2024-11](https://xcp-ng.org/blog/2024/11/26/making-rust-a-first-class-citizen-for-xen/)).
+Vates/XCP-ng has announced work on a **new low-level toolstack in Rust**: "It aims to replace libxl
+and be used in XCP-ng (among others)". The same post announces a pure-Rust xenstore
+implementation, still "in its early stages"
+([XCP-ng blog, 2024-11](https://xcp-ng.org/blog/2024/11/26/making-rust-a-first-class-citizen-for-xen/)).
 If that lands, it's a natural A3 replacement for a Xen runtime plugin (Q9).
 
 #### Cross-cutting problems, with what the code says
@@ -628,8 +664,12 @@ If that lands, it's a natural A3 replacement for a Xen runtime plugin (Q9).
   - libxl's `dm_restrict=1` and `device_model_user` use it to deprivilege QEMU
     ([qemu-deprivilege](https://xenbits.xen.org/docs/unstable/features/qemu-deprivilege.html),
     [Xen 4.12 notes](https://xenproject.org/blog/whats-new-in-xen-4-12/)). Status: "Tech
-    Preview, with limited support" (S10 [`SUPPORT.md:774`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/SUPPORT.md#L774)). Each domain **must** have a separate
-    user ([xl.cfg(5)](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/docs/man/xl.cfg.5.pod.in#L1434)).
+    Preview, with limited support" (S10 [`SUPPORT.md:774`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/SUPPORT.md#L774)). "Each domain MUST have a SEPARATE
+    username" ([xl.cfg(5)](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/docs/man/xl.cfg.5.pod.in#L1450)).
+  - What `dm_restrict` does: QEMU starts with enough privilege to open the Xen devices, restricts
+    the fds (`-xen-domid-restrict`), switches to the per-domain uid (`-runas`) and chroots
+    (`-chroot`), so a compromised QEMU can't reopen `/dev/xen/privcmd`
+    ([`qemu-deprivilege.md:20-73`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/docs/designs/qemu-deprivilege.md#L20-L73)).
   - → Do **not** put libxl inside the launcher pod. Split it:
     - a **privileged node agent** owns libxl and xenstore, and creates and destroys domains.
       **That is exactly VEP 515's privileged runtime DaemonSet**;
@@ -665,7 +705,8 @@ If that lands, it's a natural A3 replacement for a Xen runtime plugin (Q9).
      but the existing bridge, masquerade and passt bindings keep working.
   2. **netback (fast PV path):** the `vifD.N` netdev is created by `alloc_netdev_mq` and
      `register_netdev` in dom0's **initial** netns (S12 [`drivers/net/xen-netback/interface.c:498,547`](https://github.com/torvalds/linux/blob/aebb7274476403040d582c61478df8f4a7bf9cd3/drivers/net/xen-netback/interface.c#L498-L547)).
-     It does **not** set `NETIF_F_NETNS_LOCAL`, so a vif hotplug script can likely
+     It does **not** set `netns_immutable` (formerly `NETIF_F_NETNS_LOCAL`; nothing in
+     `drivers/net/xen-netback/` mentions netns), so a vif hotplug script can likely
      `ip link set vifD.N netns <pod>` and hand it to KubeVirt's binding (D11). See
      [Xen Networking](https://wiki.xenproject.org/wiki/Xen_Networking) for the vif/bridge model.
 - **Storage.**
@@ -697,8 +738,9 @@ If that lands, it's a natural A3 replacement for a Xen runtime plugin (Q9).
 #### Side note: the reverse direction (Xen guests on KubeVirt/KVM)
 
 QEMU (since **8.0**, [ChangeLog/8.0](https://wiki.qemu.org/ChangeLog/8.0); [docs](https://www.qemu.org/docs/master/system/i386/xen.html)) can **emulate Xen on KVM** (`-accel kvm,xen-version=0x40011,kernel-irqchip=split`, S11
-[`docs/system/i386/xen.rst`](https://github.com/qemu/qemu/blob/723622bedb0b423de7d1c61ebbe6e7a71934949c/docs/system/i386/xen.rst)). It intercepts hypercalls and event channels, and provides xenstore,
-netback and blkback in QEMU. That would let guests built for Xen, such as VMs exported from
+[`docs/system/i386/xen.rst`](https://github.com/qemu/qemu/blob/723622bedb0b423de7d1c61ebbe6e7a71934949c/docs/system/i386/xen.rst)). It intercepts hypercalls and event channels, and provides xenstore
+and the Xen PV block and net backends inside QEMU (ChangeLog/8.0: "Add support for Xen guests
+under KVM with Linux v5.12+"). That would let guests built for Xen, such as VMs exported from
 XCP-ng with Xen PV drivers and no virtio, boot on **unmodified KubeVirt nodes**, which could
 help migrations from XCP-ng to KubeVirt. David Woodhouse's talk
 [Virtual Xen (Kernel Recipes 2025)](https://kernel-recipes.org/en/2025/schedule/virtual-xen-using-linux-kvm-to-host-xen-guests-without-them-noticing/)
@@ -728,7 +770,7 @@ flowchart LR
 
 | Component | Xen implementation |
 |---|---|
-| **Controller plugin** (VEP 487) | Takes the default pod and swaps the image for the `xen-virt-launcher`. Replaces the memory request and limit with **launcher plus QEMU overhead only**, and adds `xen.org/memory: <guest RAM>` (plus optional `xen.org/pcpu`). Drops `libvirt-runtime` volumes, adds the private runtime socket mount and a node selector on the Xen node labels (prefixed with the stack name). Sets `kubevirt.io/memory-overhead-bytes` when `VmiMemoryOverheadReport` is on. No privcmd device in the pod |
+| **Controller plugin** (VEP 487) | Takes the default pod and swaps the image for the `xen-virt-launcher`. Replaces the memory request and limit with **launcher plus QEMU overhead only**, and adds `xen.org/memory: <guest RAM>` (plus optional `xen.org/pcpu`). Drops `libvirt-runtime` volumes, adds the private runtime socket mount and a node selector on the Xen node labels (prefixed with the stack name). Sets `kubevirt.io/memory-overhead-bytes` when `VmiMemoryOverheadReport` is on. Xen devices in the pod: none for PVH or a stubdomain DM; for an in-pod QEMU DM, `/dev/xen/{privcmd,hypercall,evtchn,gntdev}`, which QEMU restricts itself after startup (Gap 4, D12) |
 | **Runtime plugin** (VEP 515) | The **node agent** from §2.1, deployed as a privileged DaemonSet with host PID. It owns libxl (**A3**, Go `xenlight`, extended upstream) **or** a node-level `virtxend` (**A1**) **or** `xl` (**A2**, PoC). `GetInfo` returns `xen/privcmd` (D16). `GetNodeLabels` returns Xen version, HVM/PVH support, IOMMU and free memory. `AdjustVMIResources` handles memory claims and cpupool placement. `HandleHousekeepingResources` handles vCPU pinning and cpupools. It also serves `xen.org/memory` as an extended-resource device plugin. It reconciles orphaned domains (domain has no pod → destroy) and runs the netback vif → pod netns hotplug and the blkback `physical-device` plumbing |
 | **xen virt-launcher** | Implements Cmd, Notify, `CmdAuth` and `DomainManager` (`SyncVMI`, `KillVMI`, `PauseVMI`, migrations…) by converting the VMI into a libxl `DomainConfig` (or libvirt-libxl XML) and calling the runtime over the private socket. Runs a `dm_restrict` QEMU (HVM) for its domid, or nothing (PVH, stubdomain). Adapts Xen domain state to `api.Domain` and `DomainStats` (from `libxl_domain_info` and xenstat). Bridges xenconsoled's pty to `virt-serial0` and QEMU VNC to `virt-vnc`. Returns `migrationEndpoints` |
 | **Admission** | Rejects VMI fields with no Xen meaning (QEMU machine types, `Disk.IO` modes, `qemu:` features, iothreads, KVM-only Hyper-V enlightenments, TDX/SEV), shipped as the stack's **own VM/VMI admission webhooks or policies**, which VEP 82 (`82ba9f4`) now requires in custom-stack mode |
@@ -764,26 +806,32 @@ not nested guests.
 Research done on 2026-11-18, in code (S10 at `a5c26d0`, Linux) and on the web. Notes are in
 [`notes/notes_xen_l1vh.md`](notes/notes_xen_l1vh.md).
 
-**Reference point (Microsoft).** Linux
-[`f26c9306dff8`](https://github.com/torvalds/linux/commit/f26c9306dff8) (2025-09-08), "mshv: Add
-support for a new parent partition configuration": an L1VH partition is "very similar to root
-partition where the mshv_root driver can be used to create and manage guest partitions".
-[`4bef6b28bab8`](https://github.com/torvalds/linux/commit/4bef6b28bab8) (2026-02-18) added the
-integrated scheduler. The hypervisor enforces the parent/child relationship, and the L2 runs on
-resources assigned from the L1.
+**Reference point (Microsoft).**
+- Linux [`f26c9306dff8`](https://github.com/torvalds/linux/commit/f26c9306dff8) (authored
+  2025-09-02, merged for 6.18), "mshv: Add support for a new parent partition configuration": an
+  L1VH partition is "very similar to root partition where the mshv_root driver can be used to
+  create and manage guest partitions".
+- [`4bef6b28bab8`](https://github.com/torvalds/linux/commit/4bef6b28bab8) (2026-02-18, Linux
+  7.0), "mshv: Add support for integrated scheduler": the L1VH "can create child partitions from
+  its own resources. These child partitions are effectively siblings, scheduled by the
+  hypervisor's core scheduler". The integrated scheduler, "controlled by the root partition",
+  then lets the L1VH schedule "its own vCPUs and those of its guests across its 'physical'
+  cores".
+- So the hypervisor itself ties each child to its L1VH parent, for resources and for CPU
+  scheduling. That's exactly what Xen lacks below.
 
 **What Xen has today (verified in code):**
 
 | Building block | Status in Xen / Linux | L1VH role |
 |---|---|---|
-| **Who may create domains**, default XSM (no FLASK) | every domctl, `createdomain` included, is `XSM_PRIV`, i.e. `is_control_domain()` = `d->is_privileged` ([`xsm/dummy.h:149-172`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/xsm/dummy.h#L149-L172), [`sched.h:1182`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/xen/sched.h#L1182)). There is **no public `XEN_DOMCTL_CDF_privileged`** ([`public/domctl.h:49-73`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/public/domctl.h#L49-L73)), so a runtime-created domU can't become a control domain | ❌ without FLASK |
+| **Who may create domains**, default XSM (no FLASK) | every generic domctl, `createdomain` included, falls to `XSM_PRIV`, i.e. `is_control_domain()` = `d->is_privileged` (the few exceptions, such as `getdomaininfo`, the passthrough mappings and `set_target`, have their own hooks) ([`xsm/dummy.h:149-172`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/xsm/dummy.h#L149-L172), [`sched.h:1182`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/xen/sched.h#L1182)). There is **no public `XEN_DOMCTL_CDF_privileged`** ([`public/domctl.h:49-73`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/public/domctl.h#L49-L73)), so a runtime-created domU can't become a control domain | ❌ without FLASK |
 | **Several control domains** | boot-time only: dom0less `capabilities` CONTROL/HARDWARE/XENSTORE ([`public/bootfdt.h:12-29`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/public/bootfdt.h#L12-L29), [`dom0less-bindings.c:36-62`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/common/device-tree/dom0less-bindings.c#L36-L62)). Commits [`df68a4cb7e`](https://github.com/xen-project/xen/commit/df68a4cb7e) "xen/arm: Add capabilities to dom0less" ("Multiple control domains are possible") and [`b959f3b820`](https://github.com/xen-project/xen/commit/b959f3b820) "introduce hardware domain create flag", both 2025-04-18, Xen 4.21. **Arm/device-tree only.** x86 [Hyperlaunch](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/docs/designs/launch/hyperlaunch.rst) is still design plus RFC series (e.g. [RFC 00/38 domain builder, Apr 2025](https://www.mail-archive.com/xen-devel@lists.xenproject.org/msg189568.html)) | a full control domain is all-powerful, not a scoped L1VH |
 | **Scoped creation by a domU**, FLASK | yes, **by type**: the `create_domain(priv, target)` and `manage_domain(priv, target)` macros ([`tools/flask/policy/modules/xen.if:64-165`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/tools/flask/policy/modules/xen.if#L64-L165)) can be granted to any type. Example: `create_domain(l1vh_node1_t, l2_node1_t)`. Shipped policies only grant them to `dom0_t` ([`domU.te:9-23`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/tools/flask/policy/modules/domU.te#L9-L23)) | ✅ possible, but needs **one type pair per L1** and a custom policy |
 | **Per-instance ownership** | only `d->target` ([`sched.h:551-552`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/xen/sched.h#L551-L552)): **one** target per domain, set by the control domain through `XEN_DOMCTL_set_target`, HVM only ([`domctl.c:494-514`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/common/domctl.c#L494-L514)), checked by `XSM_DM_PRIV` ([`dummy.h:84-96`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/xsm/dummy.h#L84-L96)). This exists for stubdom device models. `d->parent` is for VM forks only | ❌ no one-to-many parent→children, no "domains I created" |
-| **Resource delegation** | children's memory comes from the **global heap** (parent can only set `max_pages` and claims); cpupools are global sysctls; no domain groups or nested accounting | ❌ (L1VH carves L2 out of L1's own resources) |
-| **Device model in a domU** | yes: [stub domains](https://wiki.xenproject.org/wiki/Device_Model_Stub_Domains). Linux privcmd in a domU is now **locked to its xenstore `target`** ([`453b8fb68f36`](https://github.com/torvalds/linux/commit/453b8fb68f36), 2026-03-20, [XSA-482 / CVE-2026-31788](https://xenbits.xen.org/xsa/advisory-482.html), "discovered by Teddy Astie of Vates"). The opt-out `privcmd.unrestricted=1` ([`1613462be621`](https://github.com/torvalds/linux/commit/1613462be621)) is ignored under lockdown/secure boot | ✅ for **one** child per DM domain; an L1 serving many children needs `unrestricted` plus FLASK |
+| **Resource delegation** | children's memory comes from the **global heap** (parent can only set `max_pages` and claims); cpupools are global sysctls; no domain groups or nested accounting. Closest approximation: dom0 puts an L1 and its children in one cpupool, the counterpart of MSHV's integrated scheduler | ❌ (L1VH carves L2 out of L1's own resources) |
+| **Device model in a domU** | yes: [stub domains](https://wiki.xenproject.org/wiki/Device_Model_Stub_Domains). Linux privcmd in a domU is now **locked to its xenstore `target`** ([`453b8fb68f36`](https://github.com/torvalds/linux/commit/453b8fb68f36), "xen/privcmd: restrict usage in unprivileged domU", committed 2026-03-20, Linux 7.0). It fixes [XSA-482 / CVE-2026-31788](https://xenbits.xen.org/xsa/advisory-482.html), "Linux privcmd driver can circumvent kernel lockdown", "discovered by Teddy Astie of Vates". The opt-out `privcmd.unrestricted=1` ([`1613462be621`](https://github.com/torvalds/linux/commit/1613462be621)) is ignored when the kernel is locked down (e.g. by secure boot) | ✅ for **one** child per DM domain; an L1 serving many children needs `unrestricted` plus FLASK |
 | **Backends in a domU** | yes: [driver domains](https://wiki.xenproject.org/wiki/Driver_Domain) run netback/blkback for other guests | ✅ the L1 node can serve its children's NICs and disks, so KubeVirt pod networking and PVCs can stay in the node |
-| **xenstore** | xenstored no longer assumes dom0 (`priv_domid`/`store_domid`, 2025), but introducing domains and setting their permissions still needs a privileged client | ⚠️ needs a broker or scoped xenstore permissions |
+| **xenstore** | xenstored no longer assumes dom0 (`priv_domid`/`store_domid`, commits `9947e2ad88` and `c67def341a` of 2025-08, `31778404a1` of 2025-11), but introducing domains and setting their permissions still needs a privileged client | ⚠️ needs a broker or scoped xenstore permissions |
 | **Real nesting** (the slow alternative) | [SUPPORT.md:845-865](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/SUPPORT.md#L845-L865): x86 Nested PV **Tech Preview**, Nested HVM **Experimental** | the path L1VH avoids |
 
 **Prior art for "Xen VMs without hardware nesting":**
@@ -799,24 +847,34 @@ resources assigned from the L1.
   optional Control Domain").
 - **[Edera](https://docs.edera.dev/technical-overview/architecture/overview/)**
   ([edera-dev/xen](https://github.com/edera-dev/xen), [krata](https://github.com/edera-dev/krata),
-  [paper](https://arxiv.org/abs/2501.04580)): a Xen-based Kubernetes pod-isolation runtime that
-  "avoids the need for nested virtualization, making Edera compatible with nearly all cloud
+  [paper](https://arxiv.org/abs/2501.04580)): a Xen-based Kubernetes pod-isolation runtime whose
+  design "avoids the need for nested virtualization, making Edera compatible with nearly all cloud
   instance types". It does that by booting its **own Xen as L1 inside the cloud VM** and running
-  PV zones (Xen "Nested PV"). That's true nesting without VT-x, not siblings.
+  zones "through paravirtualization, while falling back to hardware virtualization when
+  available" (Xen "Nested PV"). That's true nesting without VT-x, not siblings. Its docs now also
+  list a KVM backend and a PV/PVH choice per zone.
 - **[AWS Xen-on-Nitro](https://perspectives.mvdirona.com/2021/11/xen-on-nitro-aws-nitro-for-legacy-instances/)**:
-  Xen ABI emulated on KVM, the reverse direction (see the side note in §2.1).
+  the Nitro hypervisor provides "these Xen interfaces, e.g. event channels, grant tables,
+  xenstore" to legacy Xen guests. That's the reverse direction (see the side note in §2.1).
 - No xen-devel thread or Xen Summit talk (2023–2026) proposes an L1VH-like model.
 
 **Option D, two ways to get there:**
 
-1. **D1, toolstack-brokered (no hypervisor change, possible today on XCP-ng).**
+1. **D1, toolstack-brokered (no Xen code change, but a FLASK-enabled build and policy, D20).**
    - The Kubernetes node is an XCP-ng VM. The Xen runtime plugin (A′, §2.2) inside it asks a
      **broker** (xapi via XO, scoped like Qubes' `created-by` tags) to create a sibling VM.
    - That VM's device model and backends live in the **requesting node VM**: QEMU as a stubdom-style
      DM in the launcher pod, the node as driver domain for netback/blkback. So pod networking and
      PVCs keep working, which is what makes it better than option B.
-   - Rights: per-node FLASK type pairs (`device_model`, `create_domain`) or `set_target`. The
-     latter needs one DM domain per child, so it doesn't fit.
+   - Rights: the broker creates the domain, so the node needs no `create_domain`. It needs
+     per-node FLASK type pairs for device-model and `domain_comms` rights over its children.
+     The shipped `device_model` macro relabels the guest through the one-shot `set_target`
+     ([`xen.if:268`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/tools/flask/policy/modules/xen.if#L268)),
+     so children would have to be labelled at creation instead (`seclabel=`,
+     [xl.cfg(5)](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/docs/man/xl.cfg.5.pod.in#L556)).
+     The non-FLASK alternative, `set_target`, gives a domain a single target
+     ([`domctl.c:494-514`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/common/domctl.c#L494-L514)),
+     so it doesn't fit a node with many children.
    - Resources: the broker enforces a per-node quota (memory/vCPU), published to Kubernetes as
      extended resources.
    - Unknowns: whether xapi/xenopsd can run a VM whose DM and backends live in *another guest*
@@ -892,7 +950,7 @@ It still breaks:
 ### Option C: separate operator on top of Xen Orchestra (recommended for XCP-ng)
 
 Bypass KubeVirt. A controller reconciles a VM CRD against the XO REST API (`/rest/v0`,
-[docs](https://docs.xen-orchestra.com/restapi), source
+[docs](https://docs.xen-orchestra.com/automation/restapi), source
 [`@xen-orchestra/rest-api`](https://github.com/vatesfr/xen-orchestra/tree/master/@xen-orchestra/rest-api)), modeled
 on S4, which already reconciles CAPI machines to XO VMs ([`internal/controller/xomachine/`](https://github.com/vatesfr/cluster-api-provider-vates/tree/c2f7f1c2208c2a609da37006a6581e5398c2d34f/internal/controller/xomachine)). It
 fits Vates' existing Kubernetes-on-XCP-ng work:
@@ -959,7 +1017,10 @@ the [Kubernetes recipe](https://docs.xen-orchestra.com/automation/kubernetes)
 - **D2.** "libxl spawns QEMU from the caller, so it stays in the pod" (old option A design) is
   untested. In A′, libxl runs in the runtime DaemonSet, so the QEMU device model would be spawned
   there, **not** in the launcher pod, unless the launcher starts QEMU itself with
-  `-xen-domid-restrict` (libxl supports an externally started device model? unverified).
+  `-xen-domid-restrict`. libxl has no "external device model" mode. A lead to test is
+  `device_model_override="PATH"` ([xl.cfg(5)](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/docs/man/xl.cfg.5.pod.in#L2994)):
+  libxl would exec a wrapper that starts QEMU inside the launcher pod's namespaces and cgroup.
+  Untested.
 - **D3.** I haven't verified whether the vif hotplug can move `vifX.Y` into the pod netns while
   netback keeps working. The same goes for whether xenstore and `/dev/xen/*` can be shared
   safely with unprivileged launcher pods (security boundary: privcmd is very powerful).
@@ -978,40 +1039,60 @@ the [Kubernetes recipe](https://docs.xen-orchestra.com/automation/kubernetes)
   by its title and content.
 - **D9.** *(resolved 2026-11-16)* libvirt v11.10.0 shipped `type='hyperv'`. QEMU 10.2 (ChangeLog)
   and Linux 6.15 (`mshv_root_main.c` exists at v6.15, not v6.14) were also verified.
-- **D10.** That `hyperv-direct` targets Azure Direct Virtualization (L1VH) is inferred from the
-  name and S6. KubeVirt's code and docs don't say which MSHV mode its CI lane
-  ([`automation/test.sh:115`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/automation/test.sh#L115), `*wg-mshv-amd64*`) runs on. The "slide 2" claim that guest RAM is
-  QEMU-owned is the generic accelerator model. I didn't check whether MSHV also takes memory
-  from the root partition for the hypervisor itself. KubeVirt's MSHV memory overhead formula is
-  a copy of the KVM one, `pagetable/512` included.
-- **D11.** Moving a netback `vif` into another netns is only inferred from the absence of
-  `NETIF_F_NETNS_LOCAL`. Untested: whether netback keeps working, and whether libxl's vif
-  teardown (which runs in the root netns) still finds the device.
-- **D12.** I haven't tested whether a `dm_restrict` QEMU runs under the launcher pod's seccomp
-  and capability constraints. Its fd restrictions are documented (S10), but the doc's own
-  "restrictions still to do" list ([`qemu-deprivilege.md:206+`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/docs/designs/qemu-deprivilege.md#L206)) shows it's incomplete, and the
-  feature is Tech Preview.
+- **D10.** *(mostly resolved 2026-11-24)* That `hyperv-direct` targets Azure Direct
+  Virtualization (L1VH) is now backed by three sources (§1.1): KubeVirt's API comment
+  ([`types.go:3425`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/staging/src/kubevirt.io/api/core/v1/types.go#L3425)),
+  QEMU's 10.2 ChangeLog, and Microsoft's 2026-11-16 post naming KubeVirt.
+  - Still unknown: which MSHV mode KubeVirt's CI lane runs on
+    ([`automation/test.sh:115`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/automation/test.sh#L115), `*wg-mshv-amd64*`), and whether its L1VH has the integrated
+    scheduler. Without it, KubeVirt's CPU pinning and cgroups on QEMU threads are "unpredictable"
+    (`4bef6b28bab8`).
+  - S6 only says "VMM: maps RAM/MMIO into guest space". That guest RAM is QEMU process memory
+    is the generic QEMU accelerator model. I didn't check whether MSHV also takes memory from
+    the L1VH for the hypervisor itself.
+  - KubeVirt's MSHV memory overhead formula is a copy of the KVM one, `pagetable/512` included.
+- **D11.** Moving a netback `vif` into another netns is only inferred from the code: netback
+  never sets `netns_immutable` (formerly `NETIF_F_NETNS_LOCAL`). Untested: whether netback keeps
+  working, and whether libxl's vif teardown (which runs in the root netns) still finds the
+  device.
+- **D12.** `dm_restrict` assumes QEMU starts privileged enough to open `/dev/xen/*`, then drops
+  to a per-domain uid (`-runas`) and chroots (`-chroot`), so it can't reopen privcmd
+  ([`qemu-deprivilege.md:20-73`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/docs/designs/qemu-deprivilege.md#L20-L73)).
+  - KubeVirt's non-root launcher runs as one uid (107), with `allowPrivilegeEscalation: false`
+    and only `CAP_NET_BIND_SERVICE`
+    ([`rendercontainer.go:213-227,292-301`](https://github.com/kubevirt/kubevirt/blob/61b6cb829f9d7784a44afe9e2f4d4d8342edad27/pkg/virt-controller/services/rendercontainer.go#L213-L227)).
+    A QEMU that can open privcmd at startup could therefore reopen it after a compromise.
+  - The pod needs either a uid switch (`CAP_SETUID`, `CAP_SYS_CHROOT`, which pod validation may
+    reject as escalation) or a QEMU started outside the pod by the runtime. Untested.
+  - The doc's own "restrictions still to do" list ([`qemu-deprivilege.md:206+`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/docs/designs/qemu-deprivilege.md#L206))
+    shows the feature is incomplete, and it is Tech Preview.
 - **D13.** I haven't checked the claims (`claim_mode`) and memory-race mitigation for concurrent
   domain creation from one node agent, nor how libxl's per-domain locks behave when driven
   through the Go bindings from a long-lived process.
 - **D14.** I didn't verify how the Xen-on-KVM emulation (side note in §2.1) performs, how
   completely it supports real XCP-ng guests (for example Windows with XenServer/XCP-ng PV
   drivers), or whether libvirt exposes it so a `GuestDefinition` hook could enable it.
-- **D15.** The claim that "KVM and Xen can't coexist on one node" assumes the KVM module can't be
-  used inside dom0, since Xen owns VT-x/SVM. I believe that's true but didn't verify it.
-  Since 2026-11-17, VEP 515 also rules out several stacks in one *cluster*, so KVM and Xen
-  KubeVirt need separate clusters, at least for alpha.
-- **D16.** VEP 515 requires exactly one reported hypervisor device. Whether core's device plugin
-  can expose the other `/dev/xen/*` nodes that a restricted QEMU still needs (`evtchn`, `gntdev`)
-  without them counting as "device escalation" under VEP 487's pod validation is unknown.
+- **D15.** *(resolved 2026-11-24 for x86)* "KVM and Xen can't coexist on one node": Xen marks
+  VMX and SVM `h`, i.e. HVM-HAP guests only, opt-in
+  ([`cpufeatureset.h:119,159`](https://github.com/xen-project/xen/blob/a5c26d0e73d4cde7c4620ea43cbd82ba7b2af02e/xen/include/public/arch-x86/cpufeatureset.h#L119)).
+  A PV dom0 never sees them, so `kvm_intel`/`kvm_amd` can't load. A PVH dom0 would only see
+  them with nested HVM, which SUPPORT.md rates Experimental. Since 2026-11-17, VEP 515 also
+  rules out several stacks in one *cluster*, so KVM and Xen KubeVirt need separate clusters, at
+  least for alpha.
+- **D16.** VEP 515 requires exactly one reported hypervisor device. A QEMU device model also
+  needs `hypercall`, `evtchn` and `gntdev`, which Xen's libraries open themselves. Whether core's
+  device plugin can expose them without counting as "device escalation" under VEP 487's pod
+  validation is unknown.
 - **D17.** The review-thread summaries (affiliations, consensus, quotes) come from reading the
   GitHub threads on 2026-11-16 (see `notes/`). Affiliations are taken from GitHub
   profiles where shown and may be incomplete.
 - **D18.** The external links (§6, `notes/links.md`) were checked for HTTP 200 on 2026-11-16.
   Blogs and wikis move, and links to `master`/`main` (not pinned) can drift.
   Two of them fail plain curl but load in a browser: Kernel Recipes (incomplete TLS chain) and
-  Microsoft's Ignite video page (bot block).
-
+  Microsoft's Ignite video page (bot block). On 2026-11-24, I re-checked against the sources
+  every code line reference (KubeVirt `61b6cb829`, Xen `a5c26d0`, QEMU `723622b`, Linux
+  `aebb727`, xen-api `660bdb6`), the commit dates, the VEP PR states and the quoted web claims.
+  `wiki.qemu.org` now sits behind a bot wall, so it was read through `?action=raw`.
 - **D19.** I don't know whether xapi/xenopsd can create a VM whose device model and PV backends
   live in another (non-dom0) guest. XenServer's driver-domain support is limited, and I haven't
   checked whether xenopsd tolerates domains it didn't create.
@@ -1141,7 +1222,7 @@ These links were checked on 2026-11-16. The full annotated list (about 136 links
 
 **Xen Orchestra and Vates Kubernetes**
 - [XO docs](https://docs.xen-orchestra.com/): [architecture](https://docs.xen-orchestra.com/architecture),
-  [REST API](https://docs.xen-orchestra.com/restapi),
+  [REST API](https://docs.xen-orchestra.com/automation/restapi),
   [Kubernetes recipe](https://docs.xen-orchestra.com/automation/kubernetes)
   ([Vates docs mirror](https://docs.vates.tech/devops-tools/kubernetes/))
 - Code: [vatesfr/xen-orchestra](https://github.com/vatesfr/xen-orchestra)
