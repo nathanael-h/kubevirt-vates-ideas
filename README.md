@@ -4,6 +4,36 @@
 - **Author:** Nathanaël Hannebert (Vates), with Claude Code
 - **Status:** draft, analysis only. Nothing has been built or run.
 
+## Table of contents
+
+- [Question](#question)
+- [Short answer](#short-answer)
+- [Background: true nested vs "fake nested" (sibling) virtualization](#background-true-nested-vs-fake-nested-sibling-virtualization)
+  - [Generic: true nested (L0 → L1 → L2)](#generic-true-nested-l0--l1--l2)
+  - [Generic: fake nested (L1 virtual host and its "L2" sibling side by side)](#generic-fake-nested-l1-virtual-host-and-its-l2-sibling-side-by-side)
+  - [Per stack: true nested with KVM (KubeVirt in a KVM VM, e.g. a cloud or OpenStack instance)](#per-stack-true-nested-with-kvm-kubevirt-in-a-kvm-vm-eg-a-cloud-or-openstack-instance)
+  - [Per stack: true nested with Xen / XCP-ng (KubeVirt in an XCP-ng VM)](#per-stack-true-nested-with-xen--xcp-ng-kubevirt-in-an-xcp-ng-vm)
+  - [Per stack: fake nested with Azure MSHV (Direct Virtualization, KubeVirt `hyperv-direct`)](#per-stack-fake-nested-with-azure-mshv-direct-virtualization-kubevirt-hyperv-direct)
+  - [Per stack: fake nested, eventually, with vanilla Xen (hypothetical, §2.3 D2)](#per-stack-fake-nested-eventually-with-vanilla-xen-hypothetical-23-d2)
+  - [Per stack: fake nested, eventually, with XCP-ng (hypothetical, §2.3 D1, brokered by XO/xapi)](#per-stack-fake-nested-eventually-with-xcp-ng-hypothetical-23-d1-brokered-by-xoxapi)
+- [Sources](#sources)
+- [1. What the HAL actually is](#1-what-the-hal-actually-is)
+  - [1.1 What `/dev/mshv` (`hyperv-direct`) is](#11-what-devmshv-hyperv-direct-is)
+  - [1.2 Upcoming: the pluggable virtualization stack (VEP 82, 487, 515)](#12-upcoming-the-pluggable-virtualization-stack-vep-82-487-515)
+  - [1.3 New (2026-11-17): VEP 519, "Split KubeVirt into a VM API and a VM runtime layer"](#13-new-2026-11-17-vep-519-split-kubevirt-into-a-vm-api-and-a-vm-runtime-layer)
+- [2. Options](#2-options)
+  - [Option A: native `xen` HAL backend (in-tree, Xen nodes, kubelet in dom0)](#option-a-native-xen-hal-backend-in-tree-xen-nodes-kubelet-in-dom0)
+  - [2.1 Technical ground truth: vanilla Xen (hypercalls, libxl, xl)](#21-technical-ground-truth-vanilla-xen-hypercalls-libxl-xl)
+  - [2.2 Option A′ (recommended for Xen): a Xen virt-stack plugin on VEP 82/487/515](#22-option-a-recommended-for-xen-a-xen-virt-stack-plugin-on-vep-82487515)
+  - [2.3 A Xen equivalent of L1VH ("fake nested")? Option D: KubeVirt nodes as XCP-ng VMs](#23-a-xen-equivalent-of-l1vh-fake-nested-option-d-kubevirt-nodes-as-xcp-ng-vms)
+  - [Option A″: XCP-ng nodes (xapi/xenopsd as the backend)](#option-a-xcp-ng-nodes-xapixenopsd-as-the-backend)
+  - [Option B: virt-launcher as a proxy to XAPI/XO (remote pool)](#option-b-virt-launcher-as-a-proxy-to-xapixo-remote-pool)
+  - [Option C: separate operator on top of Xen Orchestra (recommended for XCP-ng)](#option-c-separate-operator-on-top-of-xen-orchestra-recommended-for-xcp-ng)
+- [3. Proposed path](#3-proposed-path)
+- [4. Doubts (unverified in this analysis)](#4-doubts-unverified-in-this-analysis)
+- [5. Open questions](#5-open-questions)
+- [6. Further reading](#6-further-reading)
+
 ## Question
 
 Since v1.8, KubeVirt has a "Hypervisor Abstraction Layer" (HAL). Could it run VMs on Xen,
